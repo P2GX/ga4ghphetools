@@ -285,6 +285,7 @@ mod tests {
     }
 
     #[rstest]
+    #[ignore = "API call"]
     fn validate_sv_complicated(http_client: Arc<reqwest::blocking::Client>) {
         let cell_contents = "NC_000014.9:g.21220392_21352183del(NM_004500.4:c.-82945_366-7272del)";
         let symbol= "HNRNPC";
@@ -304,6 +305,7 @@ mod tests {
         let mut validator = StructuralValidator::hg38(http_client)
             .expect("could not create variant manager");
         let result = validator.validate(dto);
+        eprintln!("{:?}", result);
         assert!(result.is_ok())
     }
 

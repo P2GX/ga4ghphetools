@@ -574,12 +574,13 @@ impl EtlTools {
     let all_alleles: HashSet<String> = self.dto.table.columns[column].values.iter()
         .map(|cell| cell.original.clone())
         .collect();
+    // assume that the first gene is the gene of reference for all variants in the external file
+    // sometimes, we will be working with a Mendelian cohort that has a few additional genes representing digenic inheritance
+    // for some or all of the individuals. Our model always has one main gene, and this is what we take here
     let (symbol, hgnc, transcript) = if let Some(disease) = &self.dto.disease {
-        if disease.gene_transcript_list.len() == 1 {
-            let gt = &disease.gene_transcript_list[0];
-            ( gt.gene_symbol.clone(), gt.hgnc_id.clone(), gt.transcript.clone(), )
-        } else {
-            return Err("Could not extract symbol/HGNC/transcript information".to_string());
+        match disease.gene_transcript_list.first() {
+            Some(gt) => (gt.gene_symbol.clone(), gt.hgnc_id.clone(), gt.transcript.clone()),
+            None => return Err("Disease has no gene".to_string()),
         }
     } else {
         return Err("No disease data available".to_string());
