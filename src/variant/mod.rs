@@ -10,6 +10,7 @@ pub(crate) mod hgvs_variant_validator;
 pub(crate) mod intergenic_hgvs_validator;
 pub(crate) mod variant_validation_handler;
 pub(crate) mod vcf_var;
+pub(crate) mod vv_http;
 
 
 /// Validates all HGVS variants in the given set of allele strings.

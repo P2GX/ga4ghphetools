@@ -1,9 +1,8 @@
 use std::{collections::HashMap, mem, sync::Arc};
 
-use reqwest::blocking::get;
 use serde_json::Value;
 
-use crate::{dto::variant_dto::VariantDto, dto::structural_variant::{StructuralVariant, SvType}};
+use crate::{dto::{structural_variant::{StructuralVariant, SvType}, variant_dto::VariantDto}, variant::vv_http};
 
 
 
@@ -120,10 +119,9 @@ impl StructuralValidator {
         let api_url = format!(
             "https://rest.variantvalidator.org/VariantValidator/tools/gene2transcripts/{gene}?content-type=application%2Fjson",
         );
-        let response: Value = get(&api_url)
-                .map_err(|e| format!("Could not map {gene}: {e}"))?
-                .json()
-                .map_err(|e| format!("Could not retrieve JSON for {gene}: {e}"))?;
+        let response: Value = vv_http::get_ok(&self.http_client, &api_url)?
+            .json()
+            .map_err(|e| format!("Could not retrieve JSON for {gene}: {e}"))?;
         let transcripts = response
             .get("transcripts")
             .and_then(|t| t.as_array())

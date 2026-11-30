@@ -4,7 +4,7 @@ use std::{collections::{HashMap, HashSet}, mem, sync::Arc};
 use std::sync::LazyLock;
 use reqwest::blocking::get;
 use serde_json::Value;
-use crate::{dto::{intergenic_variant::IntergenicHgvsVariant, variant_dto::VariantDto}, variant::variant_validation_handler::VariantValidatorHandler};
+use crate::{dto::{intergenic_variant::IntergenicHgvsVariant, variant_dto::VariantDto}, variant::{variant_validation_handler::VariantValidatorHandler, vv_http}};
 
 
 
@@ -98,10 +98,9 @@ impl IntergenicHgvsValidator {
             return Err(format!("{genomic_transcript} is not a valid hg38 chromosome. Malformed DTO: {vv_dto:?}"));
         }
         let url = get_variant_validator_url(&self.genome_assembly, hgvs);
-        let response: Value = get(&url)
-            .map_err(|e| format!("Could not map intergenic {hgvs}: {e}"))?
-            .json()
-            .map_err(|e| format!("Could not parse JSON for {hgvs}: {e}"))?;
+       let response: Value = vv_http::get_ok(&self.http_client, &url)?
+        .json()
+        .map_err(|e| format!("Could not parse JSON for {hgvs}: {e}"))?;
         let mut ig = self.from_json(response)?;
         ig.set_target_gene(&vv_dto);
         self.validated_intergenic_hgvs.insert(ig.variant_key().to_string(), ig);

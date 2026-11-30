@@ -15,10 +15,43 @@ use crate::dto::variant_dto::{VariantDto, VariantType};
 use crate::dto::hgvs_variant::HgvsVariant;
 use crate::variant::intergenic_hgvs_validator::IntergenicHgvsValidator;
 use crate::variant::structural_validator::StructuralValidator;
+use crate::variant::vv_http;
 use crate::{variant::hgvs_variant_validator::HgvsVariantValidator};
 use crate::dto::structural_variant::StructuralVariant;
 
+const MAX_ATTEMPTS: u32 = 4;
+/// Stop a batch after this many service failures in a row (the server isn't answering at all).
+const MAX_CONSECUTIVE_SERVICE_ERRORS: u32 = 3;
 
+#[derive(Debug, Default)]
+pub struct ValidationReport {
+    pub n_validated: usize,
+    /// Rejected by the service as invalid: allele -> reason
+    pub invalid: HashMap<String, String>,
+    /// Not validated because the service failed or timed out: allele -> reason
+    pub service_failures: HashMap<String, String>,
+}
+
+impl ValidationReport {
+    /// Message for the user when a service problem prevented all validation.
+    pub fn service_summary(&self) -> Option<String> {
+        let first = self.service_failures.values().next()?;
+        Some(format!(
+            "{first}. No variants could be validated and the table was not changed. Please try again later."
+        ))
+    }
+
+    /// Reason to store in a table cell for an allele that was not validated.
+    pub fn reason_for(&self, allele: &str) -> String {
+        if let Some(msg) = self.invalid.get(allele) {
+            msg.clone()
+        } else if let Some(msg) = self.service_failures.get(allele) {
+            msg.clone()
+        } else {
+            format!("Unknown allele: '{allele}'")
+        }
+    }
+}
 
 pub struct VariantManager {
     hgvs_validator: HgvsVariantValidator,
@@ -72,42 +105,80 @@ impl VariantManager {
     /// Perform up to 4 rounds of validation using the VariantValidator API
     /// For each round, increase the latency between network calls
     pub fn validate_all_variants<F>(
-        &mut self, all_alleles: &HashSet<String>,
+        &mut self,
+        all_alleles: &HashSet<String>,
         mut progress_cb: F,
-        total_row_count: u32)  
-    -> Result<(), String> 
-    where F: FnMut(u32, u32) {
-        let mut attempts = 0;
-        let max_attempts = 4;
-        let mut latency = 250_u64; // time in milliseconds to wait between API calls
-        let mut n_validated: u32 = 0;
-        let n_alleles = all_alleles.len() as u32;
+        total_row_count: u32,
+    ) -> Result<ValidationReport, String>
+    where
+        F: FnMut(u32, u32),
+    {
+        if let Some(bad) = all_alleles.iter().find(|a| !a.is_ascii()) {
+            return Err(format!("Non-ASCII character in allele label: '{bad}'"));
+        }
         self.allele_set = all_alleles.clone();
-        while n_validated < n_alleles && attempts < max_attempts {
-            for allele in all_alleles {
-                if ! allele.is_ascii() {
-                    return Err(format!("Non-ASCII character in allele label: '{allele}'"));
-                }
-                if allele.starts_with("c.") || allele.starts_with("n.") {
-                    if self.validate_hgvs(allele).is_ok() {
-                        n_validated += 1;
+
+        let mut report = ValidationReport::default();
+        let mut validated: HashSet<&String> = HashSet::new();
+        let mut pending: Vec<&String> = all_alleles.iter().collect();
+        let mut latency = 250_u64; // ms between API calls, increased each round
+        let mut consecutive_service_errors = 0_u32;
+        let mut last_service_error = String::new();
+
+        'rounds: for _ in 0..MAX_ATTEMPTS {
+            let mut retry: Vec<&String> = Vec::new();
+            for allele in pending {
+                match self.validate_allele(allele) {
+                    Ok(()) => {
+                        validated.insert(allele);
+                        consecutive_service_errors = 0;
                     }
-                } else if allele.starts_with("NC_") {
-                    if self.validate_intergenic(allele).is_ok() {
-                        n_validated += 1;
-                    } 
-                } else if self.validate_sv(allele).is_ok() {
-                     n_validated += 1;
+                    Err(e) if vv_http::is_service_error(&e) => {
+                        // transient: try again in the next round
+                        last_service_error = e;
+                        consecutive_service_errors += 1;
+                        retry.push(allele);
+                        if consecutive_service_errors >= MAX_CONSECUTIVE_SERVICE_ERRORS {
+                            break 'rounds; // the server is not answering; do not keep waiting on timeouts
+                        }
+                    }
+                    Err(e) => {
+                        // the service answered, but rejected this variant: retrying will not help
+                        report.invalid.insert(allele.clone(), e);
+                        consecutive_service_errors = 0;
+                    }
                 }
-                // sleep to try to avoid network issues; (start at 250 milliseconds, increase as much in each iteration)
                 thread::sleep(Duration::from_millis(latency));
-                progress_cb(n_validated, total_row_count);
+                progress_cb(validated.len() as u32, total_row_count);
+            }
+            pending = retry;
+            if pending.is_empty() {
+                break;
             }
             latency += 250;
-            attempts += 1;
         }
-        Ok(())
+
+        report.n_validated = validated.len();
+        // everything neither validated nor rejected was lost to service problems
+        for allele in all_alleles {
+            if !validated.contains(allele) && !report.invalid.contains_key(allele) {
+                report.service_failures.insert(allele.clone(), last_service_error.clone());
+            }
+        }
+        Ok(report)
     }
+
+    fn validate_allele(&mut self, allele: &str) -> Result<(), String> {
+        if allele.starts_with("c.") || allele.starts_with("n.") {
+            self.validate_hgvs(allele)
+        } else if allele.starts_with("NC_") {
+            self.validate_intergenic(allele)
+        } else {
+            self.validate_sv(allele)
+        }
+    }
+
+
 
     /// Perform up to 4 rounds of validation using the VariantValidator API
     /// For each round, increase the latency between network calls

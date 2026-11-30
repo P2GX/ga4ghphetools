@@ -586,7 +586,13 @@ impl EtlTools {
         return Err("No disease data available".to_string());
     };
     let mut vmanager = VariantManager::new(&symbol, &hgnc, &transcript)?;
-    vmanager.validate_all_variants(&all_alleles,  on_progress, item_count)?;
+    let report = vmanager.validate_all_variants(&all_alleles,  on_progress, item_count)?;
+    if report.n_validated == 0 {
+         // Nothing validated because the service failed: return an error and leave the table untouched.
+        if let Some(msg) = report.service_summary() {
+            return Err(msg);
+        }
+    }
     let hgvs_d = vmanager.hgvs_map();
     let sv_d = vmanager.sv_map();
     let intergenic_d = vmanager.intergenic_map();
@@ -609,7 +615,7 @@ impl EtlTools {
             cell.error = None;
         } else {
             cell.status = EtlCellStatus::Error;
-            cell.error = Some(format!("Unknown allele: '{}'", allele));
+            cell.error = Some(report.reason_for(allele));
         }
     }
     etl_n.table.columns[column].header.column_type = EtlColumnType::Variant;
