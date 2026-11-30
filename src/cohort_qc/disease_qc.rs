@@ -61,8 +61,18 @@ impl DiseaseQc {
                 eprintln!("Did not recognize MOI: {:?}", moi);
             }
         }
+        // By convention the first gene in the list is the disease's main gene.
+        // Alleles in any additional gene (e.g., a possible digenic case) are not judged against the MOI.
+        let Some(main_gene) = self
+            .disease_data
+            .gene_transcript_list
+            .first()
+            .map(|g| g.gene_symbol.as_str())
+        else {
+            return vec![CohortError::lacking_gene(&self.disease_data.disease_id)];
+        };
         for ppkt in &self.ppkt_list {
-            let ac = Self::get_allele_count(ppkt);
+            let ac = Self::get_allele_count(ppkt, main_gene);
             if ! allowable_allele_counts.contains(&ac) {
                 let err = CohortError::moi_mismatch(&ppkt.id, &allowable_allele_counts, ac);
                 errs.push(err);
@@ -72,38 +82,42 @@ impl DiseaseQc {
     }
 
     fn disease_data_display(&self) -> String {
-       format!("{} ({}/{})",  
-       self.disease_data.disease_label, 
-       self.disease_data.disease_id,
-       self.disease_data.gene_transcript_list[0].gene_symbol)
+        let gene = self.disease_data.gene_transcript_list
+            .first()
+            .map(|g| g.gene_symbol.as_str())
+            .unwrap_or("no gene");
+        format!("{} ({}/{})", self.disease_data.disease_label, self.disease_data.disease_id, gene)
     }
 
 
-    fn get_allele_count(ppkt: &Phenopacket) -> usize {
+    /// Count alleles in the phenopacket that are in the given gene.
+    fn get_allele_count(ppkt: &Phenopacket, gene: &str) -> usize {
         let mut ac = 0_usize;
         for interpret in &ppkt.interpretations {
             match &interpret.diagnosis {
                 Some(dx) => {
                     for gi in &dx.genomic_interpretations {
                         if let Some(Call::VariantInterpretation(ref vi)) = gi.call {
-                               if let Some(vd) =  &vi.variation_descriptor {
-                                    if let Some(oclz) =  &vd.allelic_state {
-                                        let count = match oclz.label.as_str() {
-                                            "homozygous" => 2,
-                                            "heterozygous" => 1,
-                                            "hemizygous" =>  1,
-                                            _ => 0,
-                                        };
-                                        ac += count;
-                                    }
-                               }
+                            if let Some(vd) = &vi.variation_descriptor {
+                                if vd.gene_context.as_ref().map(|c| c.symbol.as_str()) != Some(gene) {
+                                    continue;
+                                }
+                                if let Some(oclz) = &vd.allelic_state {
+                                    let count = match oclz.label.as_str() {
+                                        "homozygous" => 2,
+                                        "heterozygous" => 1,
+                                        "hemizygous" => 1,
+                                        _ => 0,
+                                    };
+                                    ac += count;
+                                }
                             }
+                        }
                     }
-                },
-                None => {println!("Could not find dx")},
+                }
+                None => { println!("Could not find dx"); }
             }
         }
-
         ac
     }
 

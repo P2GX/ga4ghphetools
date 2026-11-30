@@ -219,7 +219,6 @@ pub struct RowData {
 pub enum CohortType {
     Mendelian,
     Melded,
-    Digenic
 }
 
 impl FromStr for CohortType {
@@ -229,7 +228,6 @@ impl FromStr for CohortType {
         match s.to_ascii_lowercase().as_str() {
             "mendelian" => Ok(CohortType::Mendelian),
             "melded" => Ok(CohortType::Melded),
-            "digenic" => Ok(CohortType::Digenic),
             _ => Err(format!("Unrecognized template type {s}")),
         }
     }
@@ -241,7 +239,6 @@ impl std::fmt::Display for CohortType {
         let s = match self {
             CohortType::Mendelian => "mendelian",
             CohortType::Melded => "melded",
-            CohortType::Digenic => "digenic",
         };
         write!(f, "{}", s)
     }

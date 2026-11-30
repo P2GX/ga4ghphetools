@@ -21,6 +21,8 @@ pub enum CohortError {
     MoiMismatch { ppkt_id: String, expected: String, actual: usize },
     #[error("Lacking disease id for {0}")]
     LackingDiseaseId(String),
+    #[error("Disease {0} has no gene defined")]
+    LackingGene(String),
     #[error("Could not find column that corresponds to {0}")]
     ColumnNotFound(String),
     #[error("Could not find disease in cohort")]
@@ -90,6 +92,10 @@ impl CohortError {
 
     pub fn no_disease_id(ppkt_id: &str) -> Self {
         CohortError::LackingDiseaseId(ppkt_id.to_string())
+    }
+    
+    pub fn lacking_gene(disease_id: &str) -> Self {
+        CohortError::LackingGene(disease_id.to_string())
     }
 
     pub fn no_ppkt_found(disease_id: &str) -> Self {
