@@ -412,9 +412,16 @@ impl CohortFactory {
             if prev.disease_label != transf.disease_label {
                 return Err(format!("Previous disease label '{:?}'; new disease label: '{:?}'", prev.disease_label, transf.disease_label));
             }
-            // note we do not care if the MOI list matches, this can be adjusted as needed
-            if prev.gene_transcript_list.len() != transf.gene_transcript_list.len() {
-                return Err(format!("Previous disease genes '{:?}'; new disease genes: '{:?}'", prev.gene_transcript_list.len(), transf.gene_transcript_list.len()));
+            // The ETL imports only the main (first) gene, whereas the existing cohort may list
+            // additional genes (oligogenic cases). The merge keeps the previous disease data, so
+            // we only require that both cohorts have the same main gene.
+            let prev_main = prev.gene_transcript_list.first().map(|g| &g.hgnc_id);
+            let new_main = transf.gene_transcript_list.first().map(|g| &g.hgnc_id);
+            if prev_main != new_main {
+                return Err(format!(
+                    "Previous main gene '{:?}'; new main gene: '{:?}'",
+                    prev_main, new_main
+                ));
             }
         }
         Ok(())
