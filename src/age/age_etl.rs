@@ -66,13 +66,16 @@ static RE_DAY: LazyLock<Regex> = LazyLock::new(|| {
 
 pub fn map_age_string_to_symbolic(input: &str) -> Option<String> {
     let lower = input.to_lowercase();
-    AGE_TERM_MAP.get(lower.as_str())
-        .copied()
-        .map(|s| s.to_string())
-        .or_else(|| {
-            ALLOWED_AGE_LABELS.contains(input)
-                .then(|| input.to_string())
-        })
+    // 1. explicit synonyms (neonate, birth, unk, ...)
+    if let Some(s) = AGE_TERM_MAP.get(lower.as_str()) {
+        return Some(s.to_string());
+    }
+    // 2. full label (any case) or label without the trailing " onset",
+    //    e.g. "neonatal onset" and "neonatal" both -> "Neonatal onset"
+    ALLOWED_AGE_LABELS.iter().find(|label| {
+        let label_lc = label.to_lowercase();
+        lower == label_lc || label_lc.strip_suffix(" onset") == Some(lower.as_str())
+    }).cloned()
 }
 
 pub fn map_ymd_to_iso(input: &str) -> Option<String> {
@@ -122,6 +125,12 @@ mod tests {
     #[case("na", Some("na".to_string()))]
     #[case("random_junk", None)]
     #[case("", None)]
+    #[case("Neonatal", Some("Neonatal onset".to_string()))]
+    #[case("neonatal onset", Some("Neonatal onset".to_string()))]
+    #[case("Infantile", Some("Infantile onset".to_string()))]
+    #[case("young adult", Some("Young adult onset".to_string()))]
+    #[case("Late young adult", Some("Late young adult onset".to_string()))]
+    #[case("onset", None)]
     fn test_map_age_string_to_symbolic(#[case] input: &str, #[case] expected: Option<String>) {
         assert_eq!(map_age_string_to_symbolic(input), expected);
     }
