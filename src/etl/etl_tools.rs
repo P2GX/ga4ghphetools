@@ -213,42 +213,45 @@ impl EtlTools {
         duplet_list: &[HpoTermDuplet], 
         value: String) -> Result<(), String>{
         let observation_list = value.split(";");
-        let mut observation_map: HashMap<String, String> = HashMap::new();
+        let mut observation_map: HashMap<String, (String, Vec<String>)> = HashMap::new();
         for obs in observation_list {
             if obs.is_empty() {
                 continue;
             }
             let obs_pair: Vec<&str> = obs.split("-").collect();
-            if obs_pair.len() == 3 {
+            if obs_pair.len() == 3 || obs_pair.len() == 4 {
                 // something like  "current": "HP:0008846-observed-Congenital onset",
                 // or "HP:0008846-observed-na" (i.e., not onset)
-                let hp_id = obs_pair[0];
-                let status = obs_pair[1];
-                let onset = obs_pair[2];
-                if onset == "na" {
-                    observation_map.insert(hp_id.to_string(), status.to_string());
-                } else if crate::age::is_valid_age_string(onset) {
-                    observation_map.insert(hp_id.to_string(), onset.to_string());
-                } else {
-                    return Err(format!("Malformed observation data onset='{onset}' ({obs})"))
+                let (hp_id, status, onset) = (obs_pair[0], obs_pair[1], obs_pair[2]);
+                let modifiers: Vec<String> = obs_pair.get(3)
+                    .map(|m| m.split('|').filter(|s| !s.is_empty()).map(str::to_string).collect())
+                    .unwrap_or_default();
+                if let Some(bad) = modifiers.iter().find(|m| !m.starts_with("HP:")) {
+                    return Err(format!("Malformed modifier '{bad}' in '{obs}'"));
                 }
+                let value = if onset == "na" {
+                    status.to_string()
+                } else if crate::age::is_valid_age_string(onset) {
+                    onset.to_string()
+                } else {
+                    return Err(format!("Malformed observation data onset='{onset}' ({obs})"));
+                };
+                observation_map.insert(hp_id.to_string(), (value, modifiers));
             } else {
-                return Err(format!("Malformed observation pair '{obs}'"))
+                return Err(format!("Malformed observation pair '{obs}'"));
             }
         }
         for hdup in duplet_list {
-        let val = observation_map
-            .get(hdup.hpo_id())
-            .cloned()
-            .unwrap_or_else(|| "na".to_string());
-        let cell_val = match val.as_str() {
-            "observed" => CellValue::observed(),
-            "excluded" => CellValue::excluded(),
-            "na" => CellValue::na(),
-            onset => CellValue::from_string(onset)?,
-        };
-       Self::insert_or_validate(map, hdup.clone(), cell_val)?; 
-        
+            let (val, mods) = observation_map.get(hdup.hpo_id()).cloned()
+            .unwrap_or_else(|| ("na".to_string(), Vec::new()));
+            let mut cell_val = match val.as_str() {
+                "observed" => CellValue::observed(),
+                "excluded" => CellValue::excluded(),
+                "na" => CellValue::na(),
+                onset => CellValue::from_string(onset)?,
+            };
+            if cell_val.is_observed() { cell_val.modifiers = mods; }   
+                Self::insert_or_validate(map, hdup.clone(), cell_val)?; 
         }
         Ok(())
     }
