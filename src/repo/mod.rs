@@ -106,6 +106,7 @@ pub fn get_repo_qc(
     let cohort_qc = CohortDataQc::new(hpo);
     let mut reports: Vec<QcReport> = Vec::new();
     let mut cohort_count: usize = 0;
+    let mut ppkt_count: usize = 0;
 
     let dir_iter = CohortDirIter::new(ppkt_store_notebook_path).map_err(|e| e.to_string())?;
     for dir_result in dir_iter {
@@ -135,6 +136,7 @@ pub fn get_repo_qc(
         for cohort_wrap in &cohort_dir.cohort_wrapper_list {
             cohort_count += 1;
             let cohort = cohort_wrap.cohort_data();
+            let n_ppkt = cohort.ppkt_count();
             let report = match cohort_qc.qc_check(cohort) {
                 Ok(r) => r,
                 Err(e) => {
@@ -148,7 +150,7 @@ pub fn get_repo_qc(
             }
         }
     }
-    Ok(RepoQc::new(ppkt_store_notebook_path, cohort_count, reports))
+    Ok(RepoQc::new(ppkt_store_notebook_path, cohort_count, ppkt_count, reports))
 }
 
 

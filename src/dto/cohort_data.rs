@@ -416,6 +416,10 @@ impl CohortData {
         }
     }
 
+    pub fn ppkt_count(&self) -> usize {
+        self.rows.len()
+    }
+
     /// get the number of times a certain HPO is reported to be observed in the cohort
     /// If the HPO is not in the cohort, just return zero
     pub fn observed_hpo_count(&self, tid: &str) -> usize {
