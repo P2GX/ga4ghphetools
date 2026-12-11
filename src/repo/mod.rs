@@ -137,6 +137,7 @@ pub fn get_repo_qc(
             cohort_count += 1;
             let cohort = cohort_wrap.cohort_data();
             let n_ppkt = cohort.ppkt_count();
+            ppkt_count += n_ppkt;
             let report = match cohort_qc.qc_check(cohort) {
                 Ok(r) => r,
                 Err(e) => {
