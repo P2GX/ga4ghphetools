@@ -1,4 +1,4 @@
-use std::{collections::HashSet, path::Path};
+use std::{collections::{BTreeSet, HashSet}, path::Path};
 
 use ontolius::TermId;
 use thiserror::Error;
@@ -58,7 +58,9 @@ pub enum CohortError {
     #[error("{0}")]
     MissingField(String),
     #[error("{0}")]
-    Curation(String)
+    Curation(String),
+    #[error("{individual} (sex {sex}): expected {expected} allele(s) in {gene} for the mode of inheritance, but found {actual}.")]
+    AlleleCountMismatch { individual: String, sex: String, gene: String, expected: String, actual: usize },
 }
 
 impl CohortError {
@@ -158,6 +160,15 @@ impl CohortError {
     pub fn no_orcid() -> Self {
         CohortError::Curation("No ORCID found".to_string())
     }
+
+    pub fn allele_count_mismatch(individual: &str, sex: &str, gene: &str,
+                             allowed: &BTreeSet<usize>, actual: usize) -> Self {
+    let expected = allowed.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" or ");
+    CohortError::AlleleCountMismatch {
+        individual: individual.to_string(), sex: sex.to_string(),
+        gene: gene.to_string(), expected, actual,
+    }
+}
 
 }
 

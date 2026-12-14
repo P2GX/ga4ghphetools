@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 
 use crate::{
-    age::is_valid_onset_string, cohort_qc::{disease_qc::is_valid_acronym, qc_report::{self, QcReport}}, dto::{cohort_data::{CohortData, RowData}, hpo_term_dto::{CellValue, CellValueInner, HpoTermDuplet}}, error::{PheToolsError, cohort_error::CohortError, ontology_error::OntologyError}};
-
+    age::is_valid_onset_string, cohort_qc::{disease_qc::is_valid_acronym, moi_qc::{allowable_allele_counts, sex_kind}, qc_report::{self, QcReport}}, dto::{cohort_data::{CohortData, RowData}, hpo_term_dto::{CellValue, CellValueInner, HpoTermDuplet}}, error::{PheToolsError, cohort_error::CohortError, ontology_error::OntologyError}};
+use crate::cohort_qc::field_checks::check_individual_id;
 
 /// Locally used struct for convenience
 /// These are all of the conflicts that can result from the Ontology structure
@@ -33,6 +33,24 @@ impl ConflictMap {
         format!("Identified {} ontology (redundancy) conflicts", self.conflict_count())
     }
 
+}
+
+
+/// Map common Unicode look-alikes to ASCII. Returns None-able leftovers via the caller's check.
+fn asciify_id(s: &str) -> String {
+    let mapped: String = s.chars().filter_map(|c| match c {
+        // zero-width / invisible: drop
+        '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}' => None,
+        // all dashes and minus signs -> hyphen
+        '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{FE58}' | '\u{FE63}' | '\u{FF0D}' => Some('-'),
+        // typographic quotes -> ASCII
+        '\u{2018}' | '\u{2019}' => Some('\''),
+        '\u{201C}' | '\u{201D}' => Some('"'),
+        // any whitespace (NBSP, EN/EM space, tab, ...) -> space
+        c if c.is_whitespace() => Some(' '),
+        c => Some(c),
+    }).collect();
+    mapped.split_whitespace().collect::<Vec<_>>().join(" ")   // trim + collapse
 }
 
 
@@ -83,18 +101,63 @@ impl CohortDataQc {
             }
         }
         qc_report.extend_cohort_errors(self.check_cells(cohort));
+        qc_report.extend_cohort_errors(self.check_individual_ids(cohort));  
         qc_report.extend_cohort_errors(
             (!is_valid_acronym(&cohort.acronym()))
                 .then(|| CohortError::malformed_acronym(&cohort.acronym())),
         );
         qc_report.extend_cohort_errors(self.check_alleles_validated(cohort));
+        qc_report.extend_cohort_errors(self.check_allele_counts(cohort));
         let o_errors = self.check_hpo_ids_and_labels(cohort);
         qc_report.extend_ontology_errors(o_errors);
         let d_errors = self.check_for_duplicate_rows(cohort);
         qc_report.extend_cohort_errors(d_errors);
         let c_err = self.check_biocuration(cohort);
         qc_report.extend_cohort_errors(c_err);
+       
         Ok(qc_report)
+    }
+
+   fn gene_of_allele(cohort: &CohortData, key: &str) -> Option<String> {
+        if let Some(v) = cohort.hgvs_variants.get(key) { return Some(v.symbol().to_string()); }
+        if let Some(v) = cohort.structural_variants.get(key) { return Some(v.gene_symbol().to_string()); }
+        if let Some(v) = cohort.intergenic_variants.get(key) { return v.symbol(); }
+        None
+    }
+
+    fn check_individual_ids(&self, cohort: &CohortData) -> Vec<CohortError> {
+        cohort.rows.iter()
+            .filter_map(|row| {
+                check_individual_id(&row.individual_data.individual_id)
+                    .err()
+                    .map(|e| CohortError::FormatErr {
+                        message: format!("Individual id (PMID {}): {}",
+                            row.individual_data.pmid, e),
+                    })
+            })
+            .collect()
+    }
+
+    fn check_allele_counts(&self, cohort: &CohortData) -> Vec<CohortError> {
+        let mut errors = Vec::new();
+        for row in &cohort.rows {
+            let who = format!("{} ({})", row.individual_data.individual_id, row.individual_data.pmid);
+            let sex = sex_kind(&row.individual_data.sex);
+            for disease_id in &row.disease_id_list {
+                let Some(disease) = cohort.disease_list.iter().find(|d| &d.disease_id == disease_id) else { continue };
+                let Some(main_gene) = disease.gene_transcript_list.first().map(|g| g.gene_symbol.as_str()) else { continue };
+                let Some(allowed) = allowable_allele_counts(&disease.mode_of_inheritance_list, sex) else { continue };
+                // Alleles with an unknown gene (e.g. intergenic) count towards the main gene.
+                let actual: usize = row.allele_count_map.iter()
+                    .filter(|(key, _)| Self::gene_of_allele(cohort, key).map_or(true, |g| g == main_gene))
+                    .map(|(_, n)| *n)
+                    .sum();
+                if !allowed.contains(&actual) {
+                    errors.push(CohortError::allele_count_mismatch(&who, &row.individual_data.sex, main_gene, &allowed, actual));
+                }
+            }
+        }
+        errors
     }
 
 
@@ -127,6 +190,14 @@ impl CohortDataQc {
                     missing.insert(allele);
                 }
             }
+
+
+
+
+
+
+
+
         }
         missing
             .into_iter()
@@ -288,6 +359,7 @@ impl CohortDataQc {
         }
         // One more check!
         self.sanitize_curation_history(&mut cohort)?;
+         self.sanitize_individual_ids(&mut cohort)?;
         self.qc_check(&cohort).map_err(|e|e.to_string())?;
         Ok(cohort)
     }
@@ -515,6 +587,26 @@ impl CohortDataQc {
         Ok(cohort)
     }
 
+  
+
+    fn sanitize_individual_ids(&self, cohort: &mut CohortData) -> Result<(), String> {
+        let mut unfixable = Vec::new();
+        for row in cohort.rows.iter_mut() {
+            let new_id = asciify_id(&row.individual_data.individual_id);
+            if let Some(c) = new_id.chars().find(|c| !(c.is_ascii_graphic() || *c == ' ')) {
+                unfixable.push(format!("'{}' ({}): character '{}' (U+{:04X})",
+                    row.individual_data.individual_id, row.individual_data.pmid,
+                    c.escape_default(), c as u32));
+            } else {
+                row.individual_data.individual_id = new_id;
+            }
+        }
+        if unfixable.is_empty() { Ok(()) } else {
+            Err(format!("Cannot convert these individual ids to ASCII automatically; fix by hand:\n{}",
+                unfixable.join("\n")))
+        }
+    }
+
 }
 
 /// An observed term with an onset that is redundant because a more specific
@@ -628,6 +720,23 @@ mod tests {
         // only the first entry (gait disturbance) actually changed
         assert_eq!(sanitized[1].hpo_label(), "Intoeing");
         assert_eq!(sanitized[2].hpo_label(), "Dystonia");
+    }
+
+
+
+    // cohort_qc.rs
+    #[rstest]
+    #[case("I-1", "I-1")]
+    #[case("I\u{2014}1", "I-1")]
+    #[case("I\u{2013}1", "I-1")]
+    #[case("I\u{2212}1", "I-1")]
+    #[case("\u{2002}I-1", "I-1")]
+    #[case("I-1\u{00A0}", "I-1")]
+    #[case("I\u{2002}\u{2002}1", "I 1")]
+    #[case("I\u{200B}-1", "I-1")]
+    #[case("Pat\u{00E9}", "Pat\u{00E9}")]  // unchanged; the caller must report it
+    fn test_asciify_id(#[case] input: &str, #[case] expected: &str) {
+        assert_eq!(expected, asciify_id(input));
     }
 
 }

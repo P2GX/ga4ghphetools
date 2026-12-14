@@ -660,16 +660,25 @@ fn test_column_type_with_redundancy(
 #[rstest]
 fn test_with_excluded_redundancy(
     patient_id_column_valid: ColumnDto,
+    variant_column_valid: ColumnDto,  
     column_ptosis: ColumnDto,
     column_strabismus: ColumnDto,
     disease_valid: DiseaseData,
     exclude_abn_eye: ColumnDto,
+    hgvs_map: HashMap<String, HgvsVariant>, 
     hpo: Arc<FullCsrOntology>,
     test_orcid: CurationEvent,
 ) {
-    let  columns = vec![patient_id_column_valid, column_ptosis, column_strabismus, exclude_abn_eye];
+    let columns = vec![
+        patient_id_column_valid,
+        variant_column_valid,                 // new
+        column_ptosis,
+        column_strabismus,
+        exclude_abn_eye,
+    ];
     let table = make_table(columns);
-    let etl = make_etl(table, disease_valid);
+    let mut etl = make_etl(table, disease_valid);
+    etl.hgvs_variants = hgvs_map;  
     let mut cohort = ga4ghphetools::get_cohort_data_from_etl_dto(hpo.clone(), etl).unwrap();
     cohort.cohort_acronym = Some("GENE_DISEASE".to_string());
     cohort.curation_history.push(test_orcid);

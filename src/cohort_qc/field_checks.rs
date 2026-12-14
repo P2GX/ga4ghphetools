@@ -127,11 +127,15 @@ pub(crate) fn check_title(s: &str) -> Result<(), String> {
     check_white_space(s)?;
     check_empty(s)
 }
+
 pub(crate) fn check_individual_id(s: &str) -> Result<(), String> {
+    check_ascii(s)?;
     check_forbidden_chars(s)?;
     check_empty(s)?;
     check_white_space(s)
 }
+
+
 pub(crate) fn check_comment(s: &str) -> Result<(), String> {
     check_forbidden_chars(s)
 }
@@ -249,6 +253,18 @@ pub(crate) fn check_gene_variant_data(d: &GeneVariantData) -> Result<(), String>
     check_transcript(&d.transcript)?;
     Ok(())
 }
+
+/// Individual ids must be printable ASCII (space allowed, but see check_white_space).
+fn check_ascii(value: &str) -> Result<(), String> {
+    match value.chars().find(|c| !(c.is_ascii_graphic() || *c == ' ')) {
+        Some(c) => Err(format!(
+            "Non-ASCII or control character '{}' (U+{:04X}) in '{}'",
+            c.escape_default(), c as u32, value)),
+        None => Ok(()),
+    }
+}
+
+
 
 
 #[cfg(test)]
@@ -499,5 +515,22 @@ mod tests {
     fn transcript_invalid(#[case] s: &str, #[case] expected: &str) {
         assert_eq!(expected, check_transcript(s).unwrap_err());
     }
+
+        // field_checks.rs
+    #[rstest]
+    #[case("I-1")]
+    #[case("II-3")]
+    #[case("P 1")]
+    fn ascii_valid(#[case] s: &str) { assert!(check_ascii(s).is_ok()); }
+
+    #[rstest]
+    #[case("I\u{2002}1")]     // EN SPACE
+    #[case("I\u{2014}1")]     // EM DASH
+    #[case("I\u{2013}1")]     // EN DASH
+    #[case("I-1\u{00A0}")]    // NBSP
+    #[case("I\u{200B}-1")]    // zero-width space
+    #[case("I\t1")]           // tab
+    #[case("Pat\u{00E9}")]    // accented letter
+    fn ascii_invalid(#[case] s: &str) { assert!(check_ascii(s).is_err()); }
 
 }
