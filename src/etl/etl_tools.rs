@@ -5,6 +5,7 @@ use ontolius::ontology::{csr::FullCsrOntology, MetadataAware};
 use regex::Regex;
 
 use crate::dto::cohort_data::DiseaseData;
+use crate::dto::etl_dto::DeceasedCode::No;
 use crate::dto::etl_dto::{ColumnDto, EtlCellStatus, EtlCellValue};
 use crate::dto::etl_dto::{EtlColumnType::{self, *}, EtlDto};
 use crate::dto::hpo_term_dto::{CellValue, CellValueInner, HpoTermData};
@@ -48,11 +49,11 @@ impl EtlTools {
         serde_json::from_str::<Vec<HpoTermData>>(cell_contents)
             .map_err(|e| e.to_string())
     }
-    
+
     /// Retrieve all HPO Duplets from the Single and Multiple HPO columns
     /// We need this to know how many HPO terms we have altogether for the CohortData
     fn all_hpo_duplets(&self) -> Vec<HpoTermDuplet> {
-        let mut duplets = Vec::new();        
+        let mut duplets = Vec::new();
         for col in &self.dto.table.columns {
             match col.header.column_type {
                 EtlColumnType::SingleHpoTerm | EtlColumnType::MultipleHpoTerm => {
@@ -94,17 +95,19 @@ impl EtlTools {
     fn get_individual(&self, i: usize) -> Result<IndividualData, String> {
          let pmid = self.dto.pmid.clone().ok_or_else(|| format!("Could not extract pmid for individual {i}"))?;
          let title: String = self.dto.title.clone().ok_or_else(|| format!("Could not extract title for individual {i}"))?;
-         let mut individual = IndividualData{ 
-            pmid: pmid, 
-            title: title, 
-            individual_id: String::default(), 
-            comment: String::default(), 
-            age_of_onset: NOT_AVAILABLE.to_string(), 
-            age_at_last_encounter: NOT_AVAILABLE.to_string(), 
-            deceased: NOT_AVAILABLE.to_string(), 
-            sex: UNKNOWN_SEX.to_string(), 
+         let mut individual = IndividualData{
+            pmid: pmid,
+            title: title,
+            individual_id: String::default(),
+            comment: String::default(),
+            age_of_onset: NOT_AVAILABLE.to_string(),
+            age_at_last_encounter: NOT_AVAILABLE.to_string(),
+            deceased: NOT_AVAILABLE.to_string(),
+            time_of_death: "na".to_string(),
+            cause_of_death: None,
+            sex: UNKNOWN_SEX.to_string(),
          };
-   
+
          for col in &self.dto.table.columns {
             match &col.header.column_type {
                 Raw | FamilyId | SingleHpoTerm | MultipleHpoTerm | HpoTextMining |
@@ -162,9 +165,9 @@ impl EtlTools {
     /// We check if there is already an entry for some HPO term in some row. If yes, we throw an
     /// error if the two values disagree.
     fn insert_or_validate(
-        map: &mut HashMap<HpoTermDuplet, CellValue>, 
-        key: HpoTermDuplet, 
-        value: CellValue) 
+        map: &mut HashMap<HpoTermDuplet, CellValue>,
+        key: HpoTermDuplet,
+        value: CellValue)
     -> Result<(), String> {
         match map.entry(key) {
             Entry::Occupied(mut entry) => {
@@ -189,7 +192,7 @@ impl EtlTools {
     /// HP:0011968-excluded;HP:0008947-observed
     /// ```
     ///
-    /// Each pair must contain exactly one `-`.  
+    /// Each pair must contain exactly one `-`.
     /// If a pair is malformed (missing `-` or containing more than one), the
     /// function returns an `Err` with a message indicating the offending observation.
     ///
@@ -209,8 +212,8 @@ impl EtlTools {
     /// Returns `Err(String)` if any observation pair in `value` does not contain
     /// exactly one `-` (empty strings are also considered valid -- this would be "na" for all HPOs).
     fn insert_multiple_hpo_column(
-        map: &mut HashMap<HpoTermDuplet, CellValue>, 
-        duplet_list: &[HpoTermDuplet], 
+        map: &mut HashMap<HpoTermDuplet, CellValue>,
+        duplet_list: &[HpoTermDuplet],
         value: String) -> Result<(), String>{
         let observation_list = value.split(";");
         let mut observation_map: HashMap<String, (String, Vec<String>)> = HashMap::new();
@@ -250,8 +253,8 @@ impl EtlTools {
                 "na" => CellValue::na(),
                 onset => CellValue::from_string(onset)?,
             };
-            if cell_val.is_observed() { cell_val.modifiers = mods; }   
-                Self::insert_or_validate(map, hdup.clone(), cell_val)?; 
+            if cell_val.is_observed() { cell_val.modifiers = mods; }
+                Self::insert_or_validate(map, hdup.clone(), cell_val)?;
         }
         Ok(())
     }
@@ -265,10 +268,10 @@ impl EtlTools {
     /// The onset and the observed may optionally have a ":" followed by additional HPO
     /// terms that represent severity terms or other modifiers; these terms are split by ";"
     fn get_row(
-        &self, 
-        i: usize, 
-        all_hpo_duplets: &[HpoTermDuplet], 
-        disease: &DiseaseData) 
+        &self,
+        i: usize,
+        all_hpo_duplets: &[HpoTermDuplet],
+        disease: &DiseaseData)
     -> Result<RowData, String> {
          let individual = self.get_individual(i)?;
          let mut hpo_to_status_map: HashMap<HpoTermDuplet, CellValue> = HashMap::new();
@@ -279,12 +282,12 @@ impl EtlTools {
                 if let Some(hpo_terms) = &col.header.hpo_terms {
                     if hpo_terms.len() != 1 {
                         return Err(format!(
-                            "Expected exactly one HPO term in SingleHpoTerm header '{}' but found {}", 
-                            col.header.original, 
+                            "Expected exactly one HPO term in SingleHpoTerm header '{}' but found {}",
+                            col.header.original,
                             hpo_terms.len()
                         ));
                     };
-                    let single_term = &hpo_terms[0]; 
+                    let single_term = &hpo_terms[0];
                     let cell_value: CellValue = serde_json::from_str(&col.values[i].current)
                         .map_err(|e| format!("Malformed CellValue JSON for '{}': {e}", col.header.original))?;
                     Self::insert_or_validate(&mut hpo_to_status_map, single_term.clone(), cell_value)?;
@@ -305,8 +308,8 @@ impl EtlTools {
                     .and_modify(|count| *count += 1)
                     .or_insert(1);
                 }
-                
-            }   
+
+            }
          }
          let mut values: Vec<CellValue> = Vec::new();
          for hpo_duplet in all_hpo_duplets {
@@ -316,7 +319,7 @@ impl EtlTools {
             }
          }
          // We let the HPO Text mining override any other annotations
-         // on the theory that this results from manual revision of 
+         // on the theory that this results from manual revision of
          // detailed clinical data in addition to whatever data was gleaned
          // from a supplemental table
          if let Some(col) = text_mining_column {
@@ -327,7 +330,7 @@ impl EtlTools {
                     hpo_hits.into_iter()
                         .map(|htd| (htd.term_duplet, htd.entry))
                         .collect();
-                for (i, hpo_duplet) in all_hpo_duplets.iter().enumerate() { 
+                for (i, hpo_duplet) in all_hpo_duplets.iter().enumerate() {
                     if let Some(cell_val) = hpo_map.get(hpo_duplet) {
                         values[i] = cell_val.clone();
                     }
@@ -346,13 +349,13 @@ impl EtlTools {
     pub fn get_row_count(&self) -> Result<usize, String> {
         let first_col = self.dto.table.columns.first()
             .ok_or("No columns in table")?;
-        
+
         let n_rows = first_col.values.len();
-        
+
         if !self.dto.table.columns.iter().all(|col| col.values.len() == n_rows) {
             return Err("Inconsistent column lengths".to_string());
         }
-        
+
         Ok(n_rows)
     }
 
@@ -389,7 +392,7 @@ impl EtlTools {
                 }
                 if cell_val.ends_with(char::is_whitespace) {
                     return Err(format!("{}: trailing whitespace - '{}'", col.header.original, cell.current));
-                    
+
                 }
                 for ch in cell_val.chars() {
                     if !Self::is_valid_char(ch) {
@@ -506,7 +509,7 @@ impl EtlTools {
             }
             for etl_cell in &col.values {
                 if etl_cell.status != EtlCellStatus::Transformed {
-                    return Err(format!("Item '{}' is column {} was not transformed", 
+                    return Err(format!("Item '{}' is column {} was not transformed",
                     col.header.original,
                     etl_cell.original))
                 }
@@ -551,16 +554,16 @@ impl EtlTools {
             let row = self.get_row(row_index, &arranged_duplets, &disease)?;
             row_list.push(row);
         }
-        Ok(CohortData { 
-            cohort_type: CohortType::Mendelian, 
-            disease_list: vec![disease], 
-            hpo_headers: arranged_duplets, 
-            rows: row_list, 
-            hgvs_variants: self.dto.hgvs_variants.clone(), 
-            structural_variants: self.dto.structural_variants.clone(), 
+        Ok(CohortData {
+            cohort_type: CohortType::Mendelian,
+            disease_list: vec![disease],
+            hpo_headers: arranged_duplets,
+            rows: row_list,
+            hgvs_variants: self.dto.hgvs_variants.clone(),
+            structural_variants: self.dto.structural_variants.clone(),
             intergenic_variants: self.dto.intergenic_variants.clone(),
-            phetools_schema_version: CohortData::phenopackets_schema_version(), 
-            hpo_version: self.hpo.version().to_string(), 
+            phetools_schema_version: CohortData::phenopackets_schema_version(),
+            hpo_version: self.hpo.version().to_string(),
             cohort_acronym: None,
             curation_history: vec![]
         })
@@ -568,10 +571,10 @@ impl EtlTools {
 
 
    pub fn process_allele_column<F>(
-    &self, 
+    &self,
     column: usize,
-    on_progress: F) 
-        -> Result<EtlDto, String> 
+    on_progress: F)
+        -> Result<EtlDto, String>
         where F: FnMut(u32, u32) {
     let item_count = self.dto.table.columns[column].values.len() as u32;
     let all_alleles: HashSet<String> = self.dto.table.columns[column].values.iter()
@@ -627,7 +630,7 @@ impl EtlTools {
     etl_n.intergenic_variants = intergenic_d;
     Ok(etl_n)
    }
-  
+
 }
 
 

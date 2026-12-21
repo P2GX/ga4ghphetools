@@ -1,13 +1,14 @@
 //! DupletItemField checks
-//! 
+//!
 //! Functions to qc fields of the CohortData
 
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
+use phenopackets::schema::v1::core::OntologyClass;
 use regex::Regex;
 
-use crate::dto::cohort_data::{GeneVariantData, IndividualData};
+use crate::dto::{cohort_data::{GeneVariantData, IndividualData}, hpo_term_dto::HpoTermDuplet};
 
 
 
@@ -139,7 +140,7 @@ pub(crate) fn check_individual_id(s: &str) -> Result<(), String> {
 pub(crate) fn check_comment(s: &str) -> Result<(), String> {
     check_forbidden_chars(s)
 }
-pub(crate) fn check_age_string(s: &str) -> Result<(), String> { 
+pub(crate) fn check_age_string(s: &str) -> Result<(), String> {
      if s.is_empty() {
             return Err("Empty age string not allowed (use na)".to_string());
         }
@@ -152,9 +153,30 @@ pub(crate) fn check_age_string(s: &str) -> Result<(), String> {
 
 
 
-pub(crate) fn check_deceased(s: &str) -> Result<(), String> {
+pub(crate) fn check_deceased(
+    s: &str) -> Result<(), String> {
     if ALLOWED_DECEASED_ITEMS.contains(s) { Ok(()) } else { Err(format!("Malformed deceased entry: '{}'", s)) }
 }
+
+/// The only terms accepted as cause of death for now (id, label).
+pub static ALLOWED_CAUSE_OF_DEATH: &[(&str, &str)] = &[
+    ("HP:0030449", "Therapeutic abortion"),
+    ("HP:0003826", "Stillbirth"),
+    ("HP:0005268", "Miscarriage"),
+];
+
+/// The cause of death must be exactly one of the allowed terms (id and label both match).
+pub(crate) fn check_cause_of_death(t: &HpoTermDuplet) -> Result<(), String> {
+    if ALLOWED_CAUSE_OF_DEATH.iter().any(|(id, label)| t.hpo_id() == *id && t.hpo_label() == *label) {
+        Ok(())
+    } else {
+        let allowed: Vec<String> = ALLOWED_CAUSE_OF_DEATH.iter().map(|(id, l)| format!("{l} ({id})")).collect();
+        Err(format!("Cause of death '{}' ({}) not allowed. Allowed: {}",
+            t.hpo_label(), t.hpo_id(), allowed.join(", ")))
+    }
+}
+
+
 pub(crate) fn check_sex(s: &str) -> Result<(), String> {
     if ALLOWED_SEX_ITEMS.contains(s) { Ok(()) } else { Err(format!("Malformed sex entry: '{}'", s)) }
 }
@@ -168,12 +190,18 @@ pub(crate) fn check_individual_data(d: &IndividualData) -> Result<(), String> {
     check_age_string(&d.age_of_onset)?;
     check_age_string(&d.age_at_last_encounter)?;
     check_deceased(&d.deceased)?;
+    if d.deceased != "yes" && (d.time_of_death != "na" || d.cause_of_death.is_some()) {
+        return Err("Time or cause of death given for an individual not marked as deceased".to_string());
+    }
+    if let Some(cause) = &d.cause_of_death {
+        check_cause_of_death(cause)?;
+    }
     check_sex(&d.sex)
 }
 
 
 
-/// We will be sending all HGVS variants to variant validator. Here, we just do 
+/// We will be sending all HGVS variants to variant validator. Here, we just do
 /// a rough screening to reject some obvious mistakes.
 /// - must start with c./n.
 /// - must not contain whitespace
@@ -531,6 +559,17 @@ mod tests {
     #[case("I\u{200B}-1")]    // zero-width space
     #[case("I\t1")]           // tab
     #[case("Pat\u{00E9}")]    // accented letter
-    fn ascii_invalid(#[case] s: &str) { assert!(check_ascii(s).is_err()); }
+    fn ascii_invalid(#[case] s: &str) {
+        assert!(check_ascii(s).is_err());
+    }
+
+    #[rstest]
+    #[case("HP:0030449", "Therapeutic abortion", true)]
+    #[case("HP:0003826", "Stillbirth", true)]
+    #[case("HP:0030449", "Elective abortion", false)]   // right id, wrong label
+    #[case("HP:0001250", "Seizure", false)]             // not on the list
+    fn cause_of_death(#[case] id: &str, #[case] label: &str, #[case] ok: bool) {
+        assert_eq!(ok, check_cause_of_death(&HpoTermDuplet::new(label, id)).is_ok());
+    }
 
 }

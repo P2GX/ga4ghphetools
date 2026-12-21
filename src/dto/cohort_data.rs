@@ -1,5 +1,5 @@
 //! CohortData
-//! 
+//!
 //! This file contains definitions of structure with data about a cohort. They are used as Data Transfer Objects between the front and back end and the CohortData is used to serialize the data
 //! about the entire cohort.
 
@@ -32,8 +32,14 @@ pub struct IndividualData {
     pub age_of_onset: String,
     pub age_at_last_encounter: String,
     pub deceased: String,
+    #[serde(default = "default_na")]
+    pub time_of_death: String,                 // "na" or any valid age string, incl. "G20w3d"
+    #[serde(default)]
+    pub cause_of_death: Option<HpoTermDuplet>, // e.g. HP:0030449 "
     pub sex: String
 }
+
+fn default_na() -> String { "na".to_string() }
 
 impl IndividualData {
     pub fn new(
@@ -45,24 +51,26 @@ impl IndividualData {
         age_at_last_encounter: &str,
         deceased: &str,
         sex: &str,) -> Self{
-            Self { 
-                pmid: pmid.to_string(), 
-                title: title.to_string(), 
-                individual_id: individual_id.to_string(), 
+            Self {
+                pmid: pmid.to_string(),
+                title: title.to_string(),
+                individual_id: individual_id.to_string(),
                 comment: comment.to_string(),
                 age_of_onset: age_of_onset.to_string(),
                 age_at_last_encounter: age_at_last_encounter.to_string(),
                 deceased: deceased.to_string(),
+                time_of_death: default_na(),
+                cause_of_death: None,
                 sex: sex.to_string(),
             }
     }
 }
 
-/// This structure contains information about the 
+/// This structure contains information about the
 /// variants found in an individual for one specific gene.
 /// The full information about the variants needed to create phenopackets is stored in the
-/// HashMaps 
-/// /* 
+/// HashMaps
+/// /*
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GeneVariantData {
@@ -82,13 +90,13 @@ impl GeneVariantData {
                 allele1: &str,
                 allele2: &str,
                 variant_comment: &str) -> Self {
-        Self { 
+        Self {
             hgnc_id: hgnc_id.to_string(),
-            gene_symbol: gene_symbol.to_string(), 
-            transcript: transcript.to_string(), 
-            allele1: allele1.to_string(), 
-            allele2: allele2.to_string(), 
-            variant_comment: variant_comment.to_string() 
+            gene_symbol: gene_symbol.to_string(),
+            transcript: transcript.to_string(),
+            allele1: allele1.to_string(),
+            allele2: allele2.to_string(),
+            variant_comment: variant_comment.to_string()
         }
     }
 
@@ -130,8 +138,8 @@ impl GeneVariantData {
 
 }
 
-/// A structure for representing the mode of inheritance (MOI) of 
-/// a disease. Knowing the MOI can help to Q/C a cohort - e.g., to 
+/// A structure for representing the mode of inheritance (MOI) of
+/// a disease. Knowing the MOI can help to Q/C a cohort - e.g., to
 /// flag autosomal recessive cases with just one pathogenic allele
 /// Also, it allows us to use the MOI data to output HPOA annotation
 /// for the mode of inheritance
@@ -140,7 +148,7 @@ impl GeneVariantData {
 pub struct ModeOfInheritance {
     /// Human Phenotype Ontology identifier such as HP:0000006
     pub hpo_id: String,
-    /// Human Phenotype Ontology term label such as Autosomal dominant inheritance 
+    /// Human Phenotype Ontology term label such as Autosomal dominant inheritance
     pub hpo_label: String,
     /// PMID or other citation in CURIE form to support the assertion
     pub citation: String
@@ -170,7 +178,7 @@ impl ModeOfInheritance {
 }
 
 
- 
+
 
 /// A gene and its transcript of reference
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
@@ -192,8 +200,8 @@ pub struct DiseaseData {
 
 impl DiseaseData {
     pub fn new(disease_id: &str, disease_label: &str) -> Self {
-        Self { 
-            disease_id: disease_id.to_string(), 
+        Self {
+            disease_id: disease_id.to_string(),
             disease_label: disease_label.to_string(),
             mode_of_inheritance_list: vec![],
             gene_transcript_list: vec![],
@@ -255,8 +263,8 @@ pub struct CurationEvent {
 
 impl CurationEvent {
     pub fn new(orcid: &str) -> Self {
-        Self { 
-            orcid: orcid.to_string(), 
+        Self {
+            orcid: orcid.to_string(),
             date: Local::now().format("%Y-%m-%d").to_string()
         }
     }
@@ -299,12 +307,12 @@ pub struct CohortData {
 const PHETOOLS_SCHEMA_VERSION: &str = "0.4";
 
 impl CohortData {
-    /// Initialize a new CohortData object for Mendelian cohorts. 
+    /// Initialize a new CohortData object for Mendelian cohorts.
     /// Lists for validated variants are generated that should be filled using
     /// VariantValidator (for HGVS) and StructuralVariantValidator (for structural variants).
     pub fn mendelian(
             dg_data: DiseaseData,
-            hpo_headers: Vec<HpoTermDuplet>, 
+            hpo_headers: Vec<HpoTermDuplet>,
             rows: Vec<RowData>,
             hpo_version: &str) -> Self {
         Self {
@@ -343,12 +351,12 @@ impl CohortData {
         }
     }
 
-    /// We will mark the existing (Excel legacy) curation events using the date of publication of the 
+    /// We will mark the existing (Excel legacy) curation events using the date of publication of the
     /// Phenopacket Store article
     #[deprecated]
     fn legacy_curation() -> CurationEvent {
-        CurationEvent { 
-            orcid: "0000-0002-0736-9199".to_string(), 
+        CurationEvent {
+            orcid: "0000-0002-0736-9199".to_string(),
             date: "2025-01-09".to_string(),
         }
     }
@@ -373,7 +381,7 @@ impl CohortData {
         self.curation_history
             .last()
             .map(|curation| curation.orcid.to_string())
-            .ok_or_else(|| 
+            .ok_or_else(||
                 format!("No biocuration identifier available for cohort {}", self.acronym()))
     }
 
@@ -393,7 +401,7 @@ impl CohortData {
         self.phetools_schema_version = PHETOOLS_SCHEMA_VERSION.to_string();
     }
 
-    
+
     pub fn remove_hpo_column(&self, tid: &TermId) -> Result<CohortData, CohortError> {
         let mut cohort = self.clone();
         let tid_str = tid.to_string();
@@ -430,7 +438,7 @@ impl CohortData {
                     if row.hpo_data[idx].is_observed() {
                         count += 1;
                     }
-                } 
+                }
                 count
             },
             None => 0
@@ -449,7 +457,7 @@ impl CohortData {
                 if row.hpo_data[i].is_ascertained() {
                     non_na_count += 1;
                 }
-            } 
+            }
             if non_na_count == 0 {
                 let tid = duplet.to_term_id()?;
                 na_cols.push(tid);
@@ -485,5 +493,5 @@ impl CohortData {
             None => return Err(PheToolsError::Cohort(CohortError::no_orcid())),
         }
     }
-    
+
 }
