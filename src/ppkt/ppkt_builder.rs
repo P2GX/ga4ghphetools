@@ -5,7 +5,7 @@
 //! We need to create phenopackets anew from CohortData when the information is initially entered.
 //! Also, during the Q/C process, we update the HPO term id/label of Cohorts if one or more terms used
 //! in the cohort was updated during the review process of the HPO.
-//! 
+//!
 //! For the initial export, we need to provide the latest versions of the Ontology resources, as well as the biocurator
 //! For the update, we we only want to change the version of the HPO as well as the headers (HPO ids/labels).
 //!
@@ -19,7 +19,7 @@
 //!   [`Phenopacket`]'s `MetaData`, so re-running extraction after an HPO release
 //!   doesn't silently change provenance it wasn't asked to change. The HPO version
 //!   always comes from the `hpo: Arc<FullCsrOntology>` passed in, since updating
-//!   that version is the entire point of this path. 
+//!   that version is the entire point of this path.
 use std::{collections::HashMap, str::FromStr, sync::{Arc, LazyLock}};
 
 use ontolius::{Identified, TermId, ontology::{TaxonomyQuery, MetadataAware, OntologyTerms, csr::FullCsrOntology}, term::MinimalTerm};
@@ -28,7 +28,7 @@ use phenopackets::schema::v2::{Phenopacket, core::{Disease, ExternalReference, I
 use regex::Regex;
 
 use phenopacket_tools::builders::time_elements::time_element_from_str;
-use crate::{dto::{cohort_data::{CohortData, DiseaseData, RowData}, hpo_term_dto::HpoTermDuplet}, hpo, ppkt::ppkt_variant_exporter::PpktVariantExporter};
+use crate::{dto::{cohort_data::{CohortData, DiseaseData, IndividualData, RowData}, hpo_term_dto::HpoTermDuplet}, hpo, ppkt::ppkt_variant_exporter::PpktVariantExporter};
 
 
 /// All valid severity terms
@@ -61,6 +61,31 @@ pub(crate) const DEFAULT_GENO_VERSION: &str = "2025-07-25";
 /// for rows that reference a structural variant, so its absence is expected
 /// for many existing phenopackets).
 pub(crate) const DEFAULT_SO_VERSION: &str = "2024-11-18";
+
+/// Builds the VitalStatus of an individual, or None if the individual is not marked deceased.
+pub(crate) fn vital_status_from(individual: &IndividualData) -> Result<Option<VitalStatus>, String> {
+    if individual.deceased != "yes" {
+        return Ok(None);
+    }
+    let tod = &individual.time_of_death;
+    let time_of_death = if tod != "na" {
+        Some(time_element_from_str(tod).map_err(|e| {
+            format!("malformed time of death '{}': {} for {}", tod, e, individual.individual_id)
+        })?)
+    } else {
+        None
+    };
+    let cause_of_death = individual.cause_of_death.as_ref().map(|c| OntologyClass {
+        id: c.hpo_id().to_string(),
+        label: c.hpo_label().to_string(),
+    });
+    Ok(Some(VitalStatus {
+        status: Status::Deceased.into(),
+        time_of_death,
+        cause_of_death,
+        survival_time_in_days: 0,
+    }))
+}
 
 pub trait PhenopacketBuilder {
     // --- required ---
@@ -100,19 +125,19 @@ pub trait PhenopacketBuilder {
         Ok(meta_data)
     }
 
-   
+
     /// Create a GA4GH Individual message
     fn extract_individual(&self, ppkt_row: &RowData) -> Result<Individual, String> {
         let individual_dto = &ppkt_row.individual_data;
-        let mut idvl = Individual{ 
-            id: individual_dto.individual_id.clone(), 
-            alternate_ids: vec![], 
-            date_of_birth: None, 
-            time_at_last_encounter: None, 
-            vital_status: None, 
-            sex: Sex::UnknownSex.into(), 
-            karyotypic_sex: KaryotypicSex::UnknownKaryotype.into(), 
-            gender: None, 
+        let mut idvl = Individual{
+            id: individual_dto.individual_id.clone(),
+            alternate_ids: vec![],
+            date_of_birth: None,
+            time_at_last_encounter: None,
+            vital_status: None,
+            sex: Sex::UnknownSex.into(),
+            karyotypic_sex: KaryotypicSex::UnknownKaryotype.into(),
+            gender: None,
             taxonomy: None };
         match individual_dto.sex.as_ref() {
             "M" => idvl.sex = Sex::Male.into(),
@@ -127,18 +152,11 @@ pub trait PhenopacketBuilder {
                 .map_err(|e| format!("malformed time_element for last encounter '{}':{} for {}",last_enc, e.to_string(), idvl.id))?;
             idvl.time_at_last_encounter = Some(age);
         }
-        if individual_dto.deceased == "yes" {
-            idvl.vital_status = Some(VitalStatus{ 
-                status: Status::Deceased.into(), 
-                time_of_death: None, 
-                cause_of_death: None, 
-                survival_time_in_days: 0 
-            });
-        } 
+        idvl.vital_status = vital_status_from(individual_dto)?;
         Ok(idvl)
 
     }
-    
+
     /// Derives a Phenopacket id from a row's PMID and individual identifier.
     ///
     /// The result is safe to use as a filename and satisfies the Phenopacket
@@ -180,7 +198,7 @@ pub trait PhenopacketBuilder {
         }
         sanitized
     }
-    
+
     /// Builds the row's disease list from its `disease_id_list`.
     ///
     /// Each disease id is looked up in [`disease_id_map`](Self::disease_id_map)
@@ -217,19 +235,19 @@ pub trait PhenopacketBuilder {
         for dx_id in disease_id_list {
             let d_data = self.disease_id_map().get(dx_id)
                 .ok_or_else(|| format!("Disease with id {} not found", dx_id))?;
-            let dx_clz = OntologyClass { 
-                id:d_data.disease_id.clone(), 
+            let dx_clz = OntologyClass {
+                id:d_data.disease_id.clone(),
                 label: d_data.disease_label.clone()
             };
-            let mut disease = Disease{ 
-                term: Some(dx_clz), 
-                excluded: false, 
-                onset: None, 
-                resolution: None, 
-                disease_stage: vec![], 
-                clinical_tnm_finding: vec![], 
-                primary_site: None, 
-                laterality: None 
+            let mut disease = Disease{
+                term: Some(dx_clz),
+                excluded: false,
+                onset: None,
+                resolution: None,
+                disease_stage: vec![],
+                clinical_tnm_finding: vec![],
+                primary_site: None,
+                laterality: None
             };
             // If we have multiple diseases, we cannot automatically say when the disease onset was (which disease has the earliest onset)
             if ! has_multiple_dx {
@@ -286,7 +304,7 @@ pub trait PhenopacketBuilder {
     }
 
 
-    
+
 
     fn get_phenopacket_features(&self, ppkt_row: &RowData) -> Result<Vec<PhenotypicFeature>, String> {
         let hpo_term_list = &self.cohort().hpo_headers;
@@ -301,14 +319,14 @@ pub trait PhenopacketBuilder {
                 continue;
             }
             let hpo_term = self.get_ontology_class(term)?;
-            let mut pf = PhenotypicFeature{ 
-                description: String::default(), 
-                r#type: Some(hpo_term), 
-                excluded: cell_contents.is_excluded(), 
-                severity: None, 
-                modifiers: vec![], 
+            let mut pf = PhenotypicFeature{
+                description: String::default(),
+                r#type: Some(hpo_term),
+                excluded: cell_contents.is_excluded(),
+                severity: None,
+                modifiers: vec![],
                 onset: None,
-                resolution: None, 
+                resolution: None,
                 evidence: vec![]
             };
             if cell_contents.has_onset() {
@@ -371,3 +389,57 @@ pub trait PhenopacketBuilder {
     }
 }
 
+#[cfg(test)]
+mod vital_status_tests {
+    use crate::dto::cohort_data::IndividualData;
+
+    use super::*;
+
+    fn individual(deceased: &str, tod: &str, cause: Option<HpoTermDuplet>) -> IndividualData {
+        let mut d = IndividualData::new("PMID:1", "t", "ind1", "", "na", "na", deceased, "U");
+        d.time_of_death = tod.to_string();
+        d.cause_of_death = cause;
+        d
+    }
+
+    #[test]
+    fn not_deceased_gives_no_vital_status() {
+        for status in ["no", "na"] {
+            assert!(vital_status_from(&individual(status, "na", None)).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn deceased_without_details_gives_status_only() {
+        let vs = vital_status_from(&individual("yes", "na", None)).unwrap().unwrap();
+        assert_eq!(vs.status, Status::Deceased as i32);
+        assert!(vs.time_of_death.is_none());
+        assert!(vs.cause_of_death.is_none());
+    }
+
+    #[test]
+    fn deceased_with_gestational_time_and_cause() {
+        let cause = HpoTermDuplet::new("Stillbirth", "HP:0003826");
+        let vs = vital_status_from(&individual("yes", "G20w3d", Some(cause))).unwrap().unwrap();
+        let oc = vs.cause_of_death.unwrap();
+        assert_eq!(oc.id, "HP:0003826");
+        assert_eq!(oc.label, "Stillbirth");
+        assert!(vs.time_of_death.is_some());   // detail checked in the next test
+    }
+
+    #[test]
+    fn gestational_age_has_weeks_and_days() {
+        use phenopackets::schema::v2::core::time_element::Element;
+        let vs = vital_status_from(&individual("yes", "G20w3d", None)).unwrap().unwrap();
+        match vs.time_of_death.unwrap().element.unwrap() {
+            Element::GestationalAge(g) => { assert_eq!(g.weeks, 20); assert_eq!(g.days, 3); }
+            other => panic!("expected gestational age, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn malformed_time_of_death_is_an_error() {
+        let err = vital_status_from(&individual("yes", "banana", None)).unwrap_err();
+        assert!(err.contains("banana"));
+    }
+}
