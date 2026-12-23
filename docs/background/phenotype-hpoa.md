@@ -34,3 +34,11 @@ table {
 Note that this file has one line that specifies the frequency of each HPO term in the cohort of individuals described in the PMID. It is
 thus possible to have multiple likes for the same HPO with data from different PMIDs.
 
+The frequency of a term is the number of individuals in whom it was observed, divided by the number of individuals in whom it was observed
+or excluded. Each individual is counted at most once per term. If a term is observed in an individual, then all of its ancestors are inferred to
+be observed in the same individual. For instance, an individual with Vertical nystagmus is also counted as observed for Nystagmus.
+
+- The inference overrides an explicit exclusion: an individual with Nystagmus excluded and Vertical nystagmus observed is counted as observed
+  for Nystagmus. `sanitize_cohort_data` resolves this conflict in the same way.
+- The inference does not add lines: a term gets a line for a PMID only if it was observed or excluded directly in at least one individual.
+- Nothing is inferred from an exclusion: an individual with Nystagmus excluded is not counted for Vertical nystagmus.
