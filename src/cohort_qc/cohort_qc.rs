@@ -5,11 +5,12 @@ use std::{collections::{BTreeSet,HashMap, HashSet}, str::FromStr, sync::Arc};
 
 use ontolius::{Identified, TermId, ontology::{MetadataAware, OntologyTerms, TaxonomyQuery, csr::FullCsrOntology}, term::MinimalTerm};
 use serde::{Deserialize, Serialize};
+use crate::cohort_qc::field_checks::{check_disease_label, check_individual_id};
 
 
 use crate::{
-    age::is_valid_onset_string, cohort_qc::{disease_qc::is_valid_acronym, moi_qc::{allowable_allele_counts, sex_kind}, qc_report::{self, QcReport}}, dto::{cohort_data::{CohortData, RowData}, hpo_term_dto::{CellValue, CellValueInner, HpoTermDuplet}}, error::{PheToolsError, cohort_error::CohortError, ontology_error::OntologyError}};
-use crate::cohort_qc::field_checks::check_individual_id;
+    age::is_valid_onset_string, cohort_qc::{disease_qc::is_valid_acronym, moi_qc::{allowable_allele_counts, sex_kind}, qc_report::{self, QcReport}}, dto::{cohort_data::{CohortData, DiseaseData, RowData}, hpo_term_dto::{CellValue, CellValueInner, HpoTermDuplet}}, error::{PheToolsError, cohort_error::CohortError, ontology_error::OntologyError}};
+
 
 /// Locally used struct for convenience
 /// These are all of the conflicts that can result from the Ontology structure
@@ -19,12 +20,12 @@ struct ConflictMap {
 }
 
 impl ConflictMap {
-    
-    
+
+
     fn conflict_count(&self) -> usize {
         self.na_terms.len()
     }
-    
+
     pub fn no_conflict(&self) -> bool {
         self.conflict_count() == 0
     }
@@ -79,7 +80,7 @@ impl CohortDataQc {
     /// - QcReport: Summary of all encountered errors
     ///
     pub fn qc_check(
-        &self, 
+        &self,
         cohort: &CohortData) -> Result<QcReport, CohortError> {
         let n_hpos = cohort.hpo_headers.len();
         let mut qc_report = QcReport::new(&cohort.acronym());
@@ -101,7 +102,8 @@ impl CohortDataQc {
             }
         }
         qc_report.extend_cohort_errors(self.check_cells(cohort));
-        qc_report.extend_cohort_errors(self.check_individual_ids(cohort));  
+        qc_report.extend_cohort_errors(self.check_individual_ids(cohort));
+        qc_report.extend_cohort_errors(self.check_disease_labels(&cohort.disease_list));
         qc_report.extend_cohort_errors(
             (!is_valid_acronym(&cohort.acronym()))
                 .then(|| CohortError::malformed_acronym(&cohort.acronym())),
@@ -114,7 +116,7 @@ impl CohortDataQc {
         qc_report.extend_cohort_errors(d_errors);
         let c_err = self.check_biocuration(cohort);
         qc_report.extend_cohort_errors(c_err);
-       
+
         Ok(qc_report)
     }
 
@@ -133,6 +135,20 @@ impl CohortDataQc {
                     .map(|e| CohortError::FormatErr {
                         message: format!("Individual id (PMID {}): {}",
                             row.individual_data.pmid, e),
+                    })
+            })
+            .collect()
+    }
+
+    /// Disease names must not be empty or have leading, trailing or consecutive whitespace.
+    /// These are not fixed automatically; the curator corrects them by hand.
+    fn check_disease_labels(&self, diseases: &[DiseaseData]) -> Vec<CohortError> {
+        diseases.iter()
+            .filter_map(|d| {
+                check_disease_label(&d.disease_label)
+                    .err()
+                    .map(|e| CohortError::FormatErr {
+                        message: format!("Disease name ({}): {}", d.disease_id, e),
                     })
             })
             .collect()
@@ -219,7 +235,7 @@ impl CohortDataQc {
         }
         None
     }
-    
+
 
     pub fn qc_conflicting_pairs(&self, cohort: &CohortData) -> Result<(), CohortError> {
         let conflicting_pairs = self.get_conflicting_termid_pairs(cohort)
@@ -228,7 +244,7 @@ impl CohortDataQc {
             Ok(())
         } else {
             Err(CohortError::ontology_error(conflicting_pairs.report()))
-        }   
+        }
     }
 
     /// Check that the TermId and labels are up to date. Fail on the first error.
@@ -272,7 +288,7 @@ impl CohortDataQc {
         }
         for disease in diseases {
             if disease.mode_of_inheritance_list.is_empty() {
-                return Err(CohortError::LackingMoi(disease.disease_label.to_string()));                
+                return Err(CohortError::LackingMoi(disease.disease_label.to_string()));
             }
         }
         Ok(())
@@ -321,8 +337,8 @@ impl CohortDataQc {
     /// Problems that need a curator's decision are left in place and are reported by
     /// [`CohortDataQc::qc_check`]: duplicate rows, missing biocuration, malformed cells and
     /// invalid modifiers.
-    pub fn sanitize(&self, 
-        cohort_dto: &CohortData) 
+    pub fn sanitize(&self,
+        cohort_dto: &CohortData)
     -> Result<CohortData, String> {
         let hpo_terms = self.sanitize_header(&cohort_dto.hpo_headers)?;
         let mut cohort = cohort_dto.clone();
@@ -380,7 +396,7 @@ impl CohortDataQc {
 
 
 
-    fn generate_term_id_to_index_map(&self, cohort: &CohortData) 
+    fn generate_term_id_to_index_map(&self, cohort: &CohortData)
     -> Result<HashMap<TermId, usize>, OntologyError> {
         cohort
             .hpo_headers
@@ -398,7 +414,7 @@ impl CohortDataQc {
             let conflict_map = self.get_conflicting_termid_pairs_for_row(row, hpo_terms)?;
             na_terms.extend(conflict_map.na_terms);
         }
-        Ok(ConflictMap { 
+        Ok(ConflictMap {
             na_terms
         })
     }
@@ -458,10 +474,10 @@ impl CohortDataQc {
     /// See if there are differing results (observed/excluded) for text-mined
     /// HPO annotations. Note that we do not currently check if there
     /// are discrepancies for onset dates or modifiers (TODO)
-    fn get_conflicting_termid_pairs_for_row(&self, row: &RowData, hpo_terms: &[HpoTermDuplet]) 
+    fn get_conflicting_termid_pairs_for_row(&self, row: &RowData, hpo_terms: &[HpoTermDuplet])
     -> Result<ConflictMap, OntologyError> {
         let mut na_terms: HashSet<TermId> = HashSet::new();
-       
+
         let hpo = self.hpo.clone();
         let mut observed: Vec<TermId> = Vec::new();
         let mut excluded: Vec<TermId> = Vec::new();
@@ -482,10 +498,10 @@ impl CohortDataQc {
                 },
             }
         }
-    
+
         // If we get here, then all of the observed/excluded terms are in the two lists
         // We can now look for pairs that are redundant
-        // basically, a term and its ancestor cannot be in the same phenopacket. We want to retain 
+        // basically, a term and its ancestor cannot be in the same phenopacket. We want to retain
         // the most specific term
         for tid1 in &observed {
             for tid2 in &observed {
@@ -587,7 +603,7 @@ impl CohortDataQc {
         Ok(cohort)
     }
 
-  
+
 
     fn sanitize_individual_ids(&self, cohort: &mut CohortData) -> Result<(), String> {
         let mut unfixable = Vec::new();
@@ -737,6 +753,18 @@ mod tests {
     #[case("Pat\u{00E9}", "Pat\u{00E9}")]  // unchanged; the caller must report it
     fn test_asciify_id(#[case] input: &str, #[case] expected: &str) {
         assert_eq!(expected, asciify_id(input));
+    }
+
+    #[rstest]
+    #[case("Marfan syndrome", true)]
+    #[case("Marfan syndrome ", false)]
+    #[case(" Marfan syndrome", false)]
+    #[case("Marfan  syndrome", false)]
+    #[case("Marfan syndrome\u{00A0}", false)]
+    fn test_check_disease_labels(hpo: Arc<FullCsrOntology>, #[case] label: &str, #[case] ok: bool) {
+        let qc = CohortDataQc::new(hpo);
+        let diseases = vec![DiseaseData::new("OMIM:154700", label)];
+        assert_eq!(ok, qc.check_disease_labels(&diseases).is_empty());
     }
 
 }
