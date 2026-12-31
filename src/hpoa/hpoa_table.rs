@@ -32,7 +32,7 @@ impl HpoaTable {
                 cohort.cohort_type));
         }
         let onset_term_list: Vec<CountedHpoTerm> = HpoaOnsetCalculator::pmid_to_onset_freq_d(&cohort)?;
-        let hpo_counted_term_list = HpoTermCounter::pmid_term_count_list(&cohort)?;
+        let hpo_counted_term_list = HpoTermCounter::pmid_term_count_list(&cohort, &hpo)?;
         let disease_data = Self::get_disease_data(&cohort)?;
         let mut hpoa_rows = Vec::new();
         for counted_term in hpo_counted_term_list {
